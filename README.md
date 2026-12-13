@@ -41,5 +41,6 @@ Run `cargo test --release --locked` to check the maps, combat, story progression
 - [Player guide](GUIDE.md) with controls, combat tips and a walkthrough with spoilers
 - [Development guide](DEVELOPMENT.md) with capture modes, Mac packaging and Blender scripts
 - [Gameplay review](DESIGN.md) with earlier playtest findings and design decisions
+- [Combined game prompt](PROMPT.md) with a reusable brief and the original 17 requests
 
 [Third-party notices for the Apple Silicon build](docs/THIRD-PARTY-NOTICES.txt)
