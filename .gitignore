@@ -1,0 +1,9 @@
+/target/
+/captures/
+/squad/
+/score.f32
+/.omx/
+.DS_Store
+*.blend[0-9]*
+*.app/
+__pycache__/
