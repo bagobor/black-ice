@@ -1,0 +1,41 @@
+pkgname=black-ice
+pkgver=0.9.0
+pkgrel=1
+pkgdesc="Single-player cyberpunk horror FPS set in the Null Cathedral"
+arch=('x86_64')
+url="https://github.com/bagobor/black-ice"
+license=('LicenseRef-Unknown')
+depends=('alsa-lib' 'gcc-libs' 'glibc' 'libx11' 'libxcb' 'libxcursor' 'libxi'
+         'libxkbcommon' 'libxkbcommon-x11' 'libxrandr' 'sh' 'systemd-libs'
+         'vulkan-icd-loader' 'vulkan-driver' 'wayland')
+makedepends=('cargo' 'pkgconf')
+options=('!debug')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+        'black-ice' 'black-ice.desktop' 'black-ice.svg' 'THIRD-PARTY-NOTICES.txt')
+sha256sums=('42db54a67156330b75a48aebadfe20e6e97a21a21df30d4ed0d9cd9eb1f3024d'
+            '5e8ea3ca9e7aae0e6d879dcae35932cf2800c3069189379f0121d824ed2afc7c'
+            'd64ae23f503c4e31ab129374a3dc6350c43654a41879cc2646cc1f50f7df4295'
+            '4425c298e5274ed6a2daac6c28fb0a912c82c6370fa7de636a37f18515163a1d'
+            '68f75dda32b65c7674d39b981061070b9ca2ee7cbcc68a5f3d1dc94eb1fcf7c7')
+
+build() {
+    cd "$pkgname-$pkgver"
+    cargo build --locked --release --target-dir target
+}
+
+check() {
+    cd "$pkgname-$pkgver"
+    cargo test --locked --release --target-dir target
+}
+
+package() {
+    install -Dm755 "$pkgname" "$pkgdir/usr/bin/$pkgname"
+    install -Dm644 "$pkgname.desktop" "$pkgdir/usr/share/applications/$pkgname.desktop"
+    install -Dm644 "$pkgname.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/$pkgname.svg"
+    install -Dm644 THIRD-PARTY-NOTICES.txt "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-NOTICES.txt"
+
+    cd "$pkgname-$pkgver"
+    install -Dm755 target/release/black_ice "$pkgdir/usr/lib/$pkgname/$pkgname"
+    install -Dm644 GUIDE.md "$pkgdir/usr/share/doc/$pkgname/GUIDE.md"
+    install -Dm644 -t "$pkgdir/usr/share/$pkgname/assets" assets/*.glb assets/*.ogg
+}

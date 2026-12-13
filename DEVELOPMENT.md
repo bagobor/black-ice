@@ -13,6 +13,8 @@ cargo test --release --locked
 cargo clippy --release --all-targets --locked -- -D warnings
 ```
 
+On Arch Linux x86_64, see [the package recipe and checks](packaging/arch/README.md).
+
 On macOS, run `./package-mac.sh` to rebuild the local app beside this folder. Quit the game before replacing it. Apple has not notarized this locally signed build.
 
 The game renders scripted tests offscreen when you set `ICE_CAPTURE`. Use a fresh directory for each capture. Run the following commands from this folder to test the campaign, then stage the squad showcase.

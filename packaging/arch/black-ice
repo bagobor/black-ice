@@ -1,0 +1,5 @@
+#!/bin/sh
+export BEVY_ASSET_ROOT=/usr/share/black-ice
+# Keep the Vulkan feature request within the tested baseline.
+export WGPU_SETTINGS_PRIO="${WGPU_SETTINGS_PRIO:-webgpu}"
+exec /usr/lib/black-ice/black-ice "$@"

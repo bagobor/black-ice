@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Black Ice
+GenericName=Cyberpunk horror FPS
+Comment=Follow Mara’s signal through the Null Cathedral
+Exec=black-ice
+TryExec=black-ice
+Icon=black-ice
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=cyberpunk;horror;FPS;shooter;
