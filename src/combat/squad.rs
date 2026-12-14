@@ -12,6 +12,7 @@ pub(super) struct Member {
     pub sees: bool,
     pub phase: Phase,
     pub ready: bool,
+    pub relocating: bool,
 }
 impl Member {
     fn attacking(self) -> bool {
@@ -112,6 +113,7 @@ pub(super) struct Order {
     pub side: f32,
     pub approach: Option<Vec3>,
     pub teamed: bool,
+    pub cover: bool,
 }
 /// True when a teammate would be caught in this shot. The squad changes
 /// lanes instead of shooting through its own front rank.
@@ -145,6 +147,7 @@ pub(super) fn orders(
         side: default_side,
         approach: None,
         teamed,
+        cover: false,
     };
     if !teamed || !contact {
         return order;
@@ -153,7 +156,14 @@ pub(super) fn orders(
     let busy = allies().filter(|m| m.attacking()).count();
     let hunter = allies().any(|m| m.kind == Hound && m.attacking());
     let suppressing = allies().any(|m| m.kind != Hound && m.attacking());
-    let d = me.pos.distance(g.pos);
+    // Only a direct sighting gives precise position and heading.
+    let fix = if me.sees {
+        g.pos
+    } else {
+        level::world(level::cell(g.pos))
+    };
+    let d = me.pos.distance(fix);
+    order.cover = me.kind == Sentinel && (hunter || allies().any(|m| m.relocating));
     // Stagger releases. A ranged ally can pin the exit while a Hound winds up.
     let gap = if hound && suppressing {
         0.22
@@ -167,14 +177,20 @@ pub(super) fn orders(
             .starts
             .iter()
             .any(|(who, t)| me.close_to(*who) && g.clock - t < gap);
-    let aim = (g.pos - me.pos).with_y(0.).normalize_or_zero();
+    let aim = (fix - me.pos).with_y(0.).normalize_or_zero();
     let lateral = aim.cross(Vec3::Y);
     let closest = allies()
-        .filter(|a| a.kind == me.kind)
+        .filter(|a| {
+            if order.cover {
+                a.relocating || a.kind == Hound && a.attacking()
+            } else {
+                a.kind == me.kind
+            }
+        })
         .min_by(|a, b| {
             a.pos
-                .distance_squared(g.pos)
-                .total_cmp(&b.pos.distance_squared(g.pos))
+                .distance_squared(fix)
+                .total_cmp(&b.pos.distance_squared(fix))
         })
         .or_else(|| allies().next())
         .unwrap();
@@ -190,20 +206,25 @@ pub(super) fn orders(
     }
     if hound {
         let second = allies().any(|m| {
-            m.kind == Hound
-                && (m.attacking() || m.sees && m.ready && m.pos.distance(g.pos) + 0.6 < d)
+            m.kind == Hound && (m.attacking() || m.sees && m.ready && m.pos.distance(fix) + 0.6 < d)
         });
         order.allow &= !hunter && (!second || d < 3.);
         if (second || report || d > 7.5) && d < 22. {
             // Probe a real route on the opposite shoulder. Avoid the void,
             // closed bulkheads, props and disconnected floors.
             for span in [4.7, 3.2, 2.] {
-                let q = g.pos - aim * 1.4 + lateral * span * order.side;
+                let advance = if me.sees {
+                    g.velocity * 0.22
+                } else {
+                    Vec3::ZERO
+                };
+                let q = fix + advance - aim * 1.4 + lateral * span * order.side;
                 let q = level::world(level::cell(q));
                 if level::fits(q, 0.93, g.access())
                     && q.distance(me.pos) > 1.8
-                    && q.distance(g.pos) < 7.5
-                    && level::corridor(q, g.pos, 0.72, g.access())
+                    && q.distance(fix) < 7.5
+                    && !allies().any(|ally| ally.pos.distance(q) < 1.85)
+                    && level::corridor(q, fix, 0.72, g.access())
                 {
                     order.approach = Some(q);
                     break;
@@ -211,18 +232,26 @@ pub(super) fn orders(
             }
         }
     } else {
-        let blocked = obstructed(me, g.pos, all);
+        let blocked = obstructed(me, fix, all);
         if blocked && me.kind != Warden {
             order.allow = false;
-            let across = me.pos + lateral * 3.3 * order.side;
-            if level::corridor(me.pos, across, 0.88, g.access())
-                && level::fits(across, 0.88, g.access())
-            {
-                order.approach = Some(across);
+            // Check both shoulders before committing to the sidestep.
+            for span in [3.3, -3.3, 1.8, -1.8] {
+                let across = me.pos + lateral * span * order.side;
+                if level::fits(across, 0.88, g.access())
+                    && level::corridor(me.pos, across, 0.88, g.access())
+                    && level::visible(across, fix, g.access())
+                    && !allies().any(|ally| {
+                        blocks(across, fix, ally.pos) || ally.pos.distance(across) < 1.9
+                    })
+                {
+                    order.approach = Some(across);
+                    break;
+                }
             }
         }
         // Give the Warden its first windup, then cover its recovery.
-        if allies().any(|m| m.kind == Warden && m.ready && m.sees && m.pos.distance(g.pos) < 27.)
+        if allies().any(|m| m.kind == Warden && m.ready && m.sees && m.pos.distance(fix) < 27.)
             && !g.shield
         {
             order.allow = false;
@@ -242,8 +271,26 @@ mod tests {
             sees: true,
             phase: Phase::Hunt,
             ready: true,
+            relocating: false,
         }
     }
+    #[test]
+    fn sentinel_covers_the_exit_opposite_a_retreating_ally() {
+        let g = Game {
+            pos: vec3(0., 1.75, 10.),
+            ..default()
+        };
+        let guard = unit(1, Sentinel, vec3(0., 1.75, 0.));
+        let mut ally = unit(2, Oracle, vec3(-6., 2., 1.));
+        let comm = Comms::default();
+        assert!(!orders(guard, &[guard, ally], &g, &comm, 1.).cover);
+        ally.relocating = true;
+        let left = orders(guard, &[guard, ally], &g, &comm, 1.);
+        ally.pos.x = 6.;
+        let right = orders(guard, &[guard, ally], &g, &comm, 1.);
+        assert!(left.cover && right.cover && left.side * right.side < 0.);
+    }
+
     #[test]
     fn shared_sighting_does_not_grant_a_shot_through_cover() {
         let g = Game {

@@ -273,18 +273,35 @@ pub fn init(mut c: Commands, mut fonts: ResMut<Assets<Font>>) {
 }
 fn story(g: &Game) -> &'static str {
     match g.mode {
+        Mode::Title if g.recovery_tape == Some(true) => {
+            "Choose what you did at the Belfry.\n1   Sent the names\n2   Cut the feed\n\nT   Hidden tape    FOUND"
+        }
+        Mode::Title if g.recovery_tape == Some(false) => {
+            "Choose what you did at the Belfry.\n1   Sent the names\n2   Cut the feed\n\nT   Hidden tape    NOT FOUND"
+        }
+        Mode::Title if g.cleared => {
+            "The Warden is gone. Mara is waiting.\nWalk to the pod under the red eclipse and press Q.\n\nR   Start a new run"
+        }
+        Mode::Title if g.ops.power => "Resume from your last checkpoint.\n\nR   Start a new run",
         Mode::Title => {
-            "Your twin Mara died nine years ago. Tonight, she called.\n\nRecover both halves of her call inside the cathedral."
+            "Your twin Mara died nine years ago. Tonight, she called.\n\nRecover both halves of her call inside the cathedral.\n\nF2   Restore an old Warden victory"
         }
         Mode::Pause => {
             "Pulse interrupts a charging enemy. Nova hits groups.\nShatter with E or collect cyan drops to refill Arc.\nGold rooftop caches boost damage for 10 seconds.\n\nR starts a new run."
         }
+        Mode::Dead if g.cleared => {
+            "The Warden is gone. Your progress is safe.\nReconnect at the last pod in the Null Core."
+        }
         Mode::Dead if g.in_transit() => {
             "The signal dropped. Your recordings are safe.\nPress Enter to return to the last checkpoint."
+        }
+        Mode::Dead if g.open() && g.trip.found == 7 => {
+            "Line 09 is complete. The gate is open.\nReconnect on the Causeway to face the Warden."
         }
         Mode::Dead if g.signals & 3 != 0 => {
             "Your last signal survived.\nReconnect at the nave with your memories intact."
         }
+        Mode::Dead if g.ops.power => "Intake power is on.\nReconnect at the entrance to the nave.",
         Mode::Dead => "The line went dead.\nRecover a signal to set a checkpoint in the nave.",
         Mode::Memory | Mode::Journal => match g.memory {
             0 => {
@@ -373,7 +390,7 @@ fn task(g: &Game) -> &'static str {
         1 => "Read the violet signal   /   TAB map",
         2 => "Read the amber signal   /   TAB map",
         _ if g.shield => "Cross the arena   /   TAB map",
-        _ if g.cleared => "Link to the last pod   /   TAB map",
+        _ if g.cleared => "Q at Mara's pod under the red eclipse",
         _ if g.boss_hp > 0 => "Destroy the Warden",
         _ => "Enter the Null Core   /   TAB map",
     }
@@ -383,6 +400,7 @@ pub fn update(
     g: Res<Game>,
     cam: Single<&Transform, With<Camera3d>>,
     foes: Query<(&Enemy, &Transform)>,
+    waves: Query<(&combat::hunt::Wave, &Transform)>,
     mut ui: Query<(
         &Part,
         &mut Visibility,
@@ -394,16 +412,22 @@ pub fn update(
 ) {
     let live = g.mode == Mode::Live;
     let mut edges = [false; 2];
-    let mut slam = false;
+    let mut warning = None;
     for (foe, pose) in &foes {
         if !foe.winding_up() {
             continue;
         }
-        slam |= foe.slamming();
+        warning = foe.warning(g.pos).or(warning);
         let d = cam.rotation.inverse() * (pose.translation - cam.translation);
         if d.z >= 0. || d.x.abs() > -d.z * 1.25 {
             edges[usize::from(d.x >= 0.)] = true;
         }
+    }
+    if waves
+        .iter()
+        .any(|(w, t)| w.approaching(t.translation, g.pos))
+    {
+        warning = Some("JUMP NOW");
     }
     let link = g.nearby();
     let relay = district::near(&g);
@@ -425,13 +449,15 @@ pub fn update(
                 Part::Boost => live && g.boost > 0.,
                 Part::Boss | Part::BossMeter => live && (g.boss_hp > 0 || g.trip.broadcast),
                 Part::Dialogue | Part::Subtitle => live && g.notice_time > 0.,
-                Part::ActionShade => live && (action.is_some() || relay.is_some()),
+                Part::ActionShade => {
+                    live && (link == Some(3) || action.is_some() || relay.is_some())
+                }
                 Part::Hint => {
                     live && (relay.is_some()
                         || action.is_some()
                         || link.is_some()
                         || g.shield
-                        || slam
+                        || warning.is_some()
                         || (g.trip.broadcast && !journey::Journey::in_ring(g.pos)))
                 }
                 Part::Kill => live && g.hit > 0.,
@@ -486,6 +512,15 @@ pub fn update(
         }
         if let Some(mut t) = text {
             let value = match part {
+                Part::Brand if g.mode == Mode::Won => {
+                    "C A M P A I G N    /    C O M P L E T E".into()
+                }
+                Part::Brand if g.mode == Mode::Title && g.recovery_tape.is_some() => {
+                    "W A R D E N    /    V I C T O R Y".into()
+                }
+                Part::Brand if g.mode == Mode::Title && g.ops.power => {
+                    format!("CHECKPOINT    /    {}", level::zone(g.pos))
+                }
                 Part::Brand if g.mode == Mode::Journal => format!(
                     "J O U R N A L    /    {:02} OF {:02}",
                     (0..=g.memory).filter(|i| g.has_recording(*i)).count(),
@@ -498,6 +533,7 @@ pub fn update(
                 Part::Brand => "N U L L   /   C A T H E D R A L".into(),
                 Part::Goal => story(&g).into(),
                 Part::Heading => match g.mode {
+                    Mode::Title if g.recovery_tape.is_some() => "RESTORE",
                     Mode::Title => "BLACK ICE",
                     Mode::Dead => "OFFLINE",
                     Mode::Won => {
@@ -531,14 +567,17 @@ pub fn update(
                 }
                 .into(),
                 Part::Prompt => match g.mode {
+                    Mode::Title if g.recovery_tape.is_some() => "ESC   /   BACK",
+                    Mode::Title if g.ops.power => "ENTER   /   CONTINUE",
                     Mode::Title => "ENTER   /   BREACH",
                     Mode::Pause => "ENTER   /   RESUME",
                     Mode::Bell => "1    RING BELL       /       2    CUT FEED",
                     Mode::Choice => "1    TRANSMIT       /       2    ERASE",
                     Mode::Journal => "A / D    PAGES         J    CLOSE",
                     Mode::Memory if g.memory < 2 && g.open() => "ENTER   /   BOARD",
+                    Mode::Memory if g.memory == 8 => "ENTER   /   CAUSEWAY",
                     Mode::Memory => "ENTER   /   RETURN",
-                    Mode::Won => "ENTER   /   REPLAY",
+                    Mode::Won => "R   /   NEW RUN",
                     _ => "ENTER   /   RETRY",
                 }
                 .into(),
@@ -579,15 +618,14 @@ pub fn update(
                 Part::Count => format!("SIGNALS   {}  /  2", (g.signals & 3).count_ones()),
                 Part::Weapon => ["01   PULSE", "02   NOVA", "03   ARC"][g.weapon].into(),
                 Part::Dialogue => g.notice.into(),
+                Part::Hint if warning.is_some() => warning.unwrap().into(),
                 Part::Hint if relay.is_some() => district::prompt(&g, relay.unwrap()).into(),
                 Part::Hint if action.is_some() => action.unwrap().prompt(&g),
                 Part::Hint if g.trip.broadcast => "RETURN TO THE GOLD RING".into(),
                 Part::Hint if link == Some(7) => "Q    /    ANSWER THE BELL".into(),
                 Part::Hint if link == Some(4) => "Q    /    PLAY DISPATCH TAPE".into(),
                 Part::Hint if g.in_transit() => "Q    /    HEAR MEMORY".into(),
-                Part::Hint => if slam {
-                    "JUMP   /   LEAVE THE RING"
-                } else if g.shield && !g.relay_ready {
+                Part::Hint => if g.shield && !g.relay_ready {
                     "STEP OFF THE RELAY"
                 } else if g.shield {
                     "WEST   /   HEAL          EAST   /   OVERDRIVE"

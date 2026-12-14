@@ -1,4 +1,4 @@
-Black Ice 0.9.0  /  Arch Linux x86_64
+Black Ice 0.10.1  /  Arch Linux x86_64
 Third-party notices
 ===================
 

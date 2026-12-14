@@ -52,7 +52,7 @@ impl SceneId {
                 "Forty-six names went out. One voice stayed behind."
             }
             Self::Gate if t < 2.35 => "I cut the feed. I could still hear them calling my name.",
-            Self::Gate => "MARA    /    He knows you're here.",
+            Self::Gate => "MARA    /    The north gate is open. Cross the Causeway.",
             Self::Warden if t < 2.4 => "WARDEN    /    I kept every voice she left behind.",
             Self::Warden => "WARDEN    /    Give me yours.",
             Self::Ending if g.trip.rescued && !g.saved && t < 3. => {
@@ -382,9 +382,9 @@ fn shot(scene: SceneId, t: f32, g: &Game) -> (Transform, f32) {
         SceneId::Gate => {
             let f = smooth((t - 2.) / 3.);
             (
-                vec3(0., 1.05, 21. - f * 11.),
-                vec3(0., 2.15 + 2.3 * f, -15.),
-                0.83 + f * 0.18,
+                vec3(0., 2., 21.).lerp(level::CAUSEWAY, f),
+                vec3(0., 2.7, 16.).lerp(level::CAUSEWAY - Vec3::Z * 30., f),
+                0.89 + f * 0.35,
             )
         }
         SceneId::Warden if t < 2.4 => {
@@ -511,6 +511,9 @@ pub fn direct(
         g.pitch,
         0.,
     ));
+    if scene == SceneId::Gate {
+        g.notify("LINE 09 COMPLETE    /    Cross the open gate", 3.);
+    }
     // Let control place the view model before revealing it on the next tick.
     g.mode = if active { Mode::Live } else { Mode::Pause };
     if active && std::env::var_os("ICE_CAPTURE").is_none() {

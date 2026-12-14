@@ -1,4 +1,4 @@
-Black Ice 0.9.0  /  Apple Silicon
+Black Ice 0.10.1  /  Apple Silicon
 Third-party notices
 ===================
 

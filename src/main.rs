@@ -1,4 +1,5 @@
 mod ambient;
+mod checkpoint;
 mod cinema;
 mod district;
 mod flood;
@@ -113,6 +114,7 @@ fn main() {
                 rewards::update,
                 combat::fight,
                 combat::hunt::update,
+                combat::hunt::waves,
                 combat::animate,
                 combat::effects,
                 fracture::break_apart,
@@ -147,12 +149,21 @@ fn main() {
             )
                 .chain(),
         );
+    checkpoint::install(&mut app);
     if std::env::var_os("ICE_CAPTURE").is_some() {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             std::time::Duration::from_secs_f64(1. / 30.),
         ));
-        if std::env::var_os("ICE_DISTRICTS").is_some() {
+        if std::env::var_os("ICE_RECOVERY").is_some() {
+            app.add_systems(Update, playtest::aftermath::recovery.before(control));
+        } else if std::env::var_os("ICE_AFTERMATH").is_some() {
+            app.add_systems(Update, playtest::aftermath::capture.before(control));
+        } else if std::env::var_os("ICE_DISTRICTS").is_some() {
             app.add_systems(Update, playtest::districts.before(control));
+        } else if std::env::var_os("ICE_EVOLVE").is_some() {
+            app.init_resource::<playtest::DemoFrame>()
+                .add_systems(Update, playtest::evolve.before(control))
+                .add_systems(PostUpdate, playtest::log_sounds);
         } else if std::env::var_os("ICE_PACK").is_some() {
             app.init_resource::<playtest::DemoFrame>()
                 .add_systems(Update, playtest::pack.before(control))
@@ -203,11 +214,13 @@ struct Game {
     memory: usize,
     encounters: u8,
     cleared: bool,
+    recovery_tape: Option<bool>,
     saved: bool,
     map: bool,
     weapon: usize,
     scare: f32,
     kick: f32,
+    noise: Option<(f32, Vec3)>,
     step: f32,
     boss_hp: i32,
     freeze: f32,
@@ -254,11 +267,13 @@ impl Default for Game {
             memory: 0,
             encounters: 0,
             cleared: false,
+            recovery_tape: None,
             saved: false,
             map: false,
             weapon: 0,
             scare: 0.,
             kick: 0.,
+            noise: None,
             step: 0.,
             boss_hp: 0,
             freeze: 0.,
@@ -334,6 +349,16 @@ impl Game {
                 && level::visible(self.pos, p, self.access())
         })
     }
+    fn secure_core(&mut self) {
+        self.cleared = true;
+        self.mode = Mode::Live;
+        self.boss_hp = 0;
+        self.shield = false;
+        self.hp = 100;
+        self.hurt = 0.;
+        self.net.goal = None;
+        self.notify("WARDEN DEFEATED    /    Reach Mara's pod", 4.);
+    }
     fn retry(&mut self) {
         let transit = self.in_transit();
         let checkpoint = self.net.last.filter(|&id| {
@@ -346,6 +371,9 @@ impl Game {
         *self = Self {
             signals,
             weapon,
+            cleared: self.cleared,
+            kills: self.kills,
+            warned: self.warned,
             caches: self.caches,
             net: self.net,
             ops: self.ops.checkpoint(),
@@ -361,6 +389,13 @@ impl Game {
         self.net.holding = None;
         self.net.progress = 0.;
         self.net.last_floor = 0;
+        if self.cleared {
+            self.pos = level::POD_CHECKPOINT;
+            self.encounters = entered | 63;
+            self.net.goal = None;
+            self.notify("WARDEN DEFEATED    /    Reach Mara's pod", 3.);
+            return;
+        }
         if let Some(id) = checkpoint {
             self.pos = district::target(id) + Vec3::Z * 0.76;
             self.encounters = entered & !48;
@@ -375,6 +410,12 @@ impl Game {
             };
             self.encounters = 15;
             self.notify("LINK RESTORED    /    LINE 09", 2.);
+            return;
+        }
+        if self.open() && self.trip.found == 7 {
+            self.pos = level::CAUSEWAY;
+            self.encounters = 15;
+            self.notify("CAUSEWAY    /    Enter the Null Core", 2.);
             return;
         }
         if signals & 3 != 0 {
@@ -516,7 +557,12 @@ fn control(
     }
     let was_live = g.mode == Mode::Live;
     let interactive = std::env::var_os("ICE_CAPTURE").is_none();
-    let start = keys.just_pressed(KeyCode::Enter) || mouse.just_pressed(MouseButton::Left);
+    let enter = keys.just_pressed(KeyCode::Enter);
+    let restart = keys.just_pressed(KeyCode::KeyR);
+    let start = enter || mouse.just_pressed(MouseButton::Left);
+    if g.mode == Mode::Title && checkpoint::recovery_input(&mut g, &keys) {
+        return;
+    }
     if g.mode == Mode::Journal {
         if start || keys.any_just_pressed([KeyCode::KeyJ, KeyCode::Escape]) {
             g.mode = Mode::Live;
@@ -536,6 +582,9 @@ fn control(
         return;
     }
     if g.mode == Mode::Memory {
+        if g.memory == 8 && !enter {
+            return;
+        }
         if start || keys.just_pressed(KeyCode::KeyQ) || keys.just_pressed(KeyCode::Escape) {
             if (g.memory < 2 && g.open()) || g.memory == 8 {
                 for e in &old {
@@ -586,16 +635,18 @@ fn control(
     if was_live && ((!window.0.focused && interactive) || keys.just_pressed(KeyCode::Escape)) {
         g.mode = Mode::Pause;
         g.map = false;
-    } else if !was_live
-        && (start
-            || keys.just_pressed(KeyCode::KeyR)
-            || (g.mode == Mode::Pause && keys.just_pressed(KeyCode::Escape)))
-    {
-        if g.mode != Mode::Pause || keys.just_pressed(KeyCode::KeyR) {
+    } else if match g.mode {
+        Mode::Won => restart,
+        Mode::Dead => enter || restart,
+        Mode::Pause => start || restart || keys.just_pressed(KeyCode::Escape),
+        Mode::Title => start || (g.ops.power && restart),
+        _ => false,
+    } {
+        if g.mode != Mode::Pause || restart {
             for e in &old {
                 c.entity(e).despawn();
             }
-            if g.mode == Mode::Dead && !keys.just_pressed(KeyCode::KeyR) {
+            if g.mode == Mode::Dead || (g.mode == Mode::Title && g.ops.power && !restart) {
                 g.retry();
             } else {
                 *g = Game::default();
@@ -814,12 +865,11 @@ fn ray(origin: Vec3, d: Vec3, p: Vec3) -> Option<f32> {
 mod tests {
     use super::*;
     #[test]
-    fn checkpoint_keeps_both_wing_orders_and_resets_boss() {
+    fn checkpoint_keeps_both_wing_orders_before_the_train() {
         for bits in 1..=7 {
             let mut g = Game {
                 signals: bits,
                 weapon: 2,
-                cleared: true,
                 hp: 0,
                 mode: Mode::Dead,
                 ..default()
@@ -830,6 +880,68 @@ mod tests {
             assert_eq!(g.open(), bits & 3 == 3);
             assert!(!g.cleared && g.boss_hp == 0 && g.hp == 100);
             assert_eq!(g.pos.z, if bits & 3 == 0 { 60. } else { 32. });
+        }
+    }
+    #[test]
+    fn final_hit_wins_even_if_the_same_explosion_was_lethal() {
+        let mut g = Game {
+            mode: Mode::Dead,
+            hp: 0,
+            pos: vec3(-2., 1.75, 3.),
+            ..default()
+        };
+        let before = g.pos;
+        g.secure_core();
+        assert!(g.cleared && g.mode == Mode::Live && g.hp > 0 && !g.shield);
+        assert_eq!(g.pos, before);
+    }
+    #[test]
+    fn a_defeated_warden_stays_dead_on_retry() {
+        let mut g = Game {
+            signals: 7,
+            cleared: true,
+            encounters: 63,
+            pos: vec3(-5., 1.75, 2.),
+            mode: Mode::Dead,
+            hp: 0,
+            ..default()
+        };
+        g.ops.power = true;
+        g.trip.found = 7;
+        g.trip.rescued = true;
+        g.net.active = 3 | (3 << 12);
+        g.retry();
+        assert!(g.cleared && g.boss_hp == 0 && !g.shield);
+        assert!(g.ops.power && g.trip.rescued && g.open());
+        assert_eq!(level::zone(g.pos), "NULL CORE");
+        assert_ne!(g.encounters & 16, 0);
+        g.pos = level::NODES[3];
+        assert_eq!(g.nearby(), Some(3));
+    }
+
+    #[test]
+    fn both_belfry_exits_keep_the_gate_in_front_on_arrival_and_retry() {
+        for rescued in [true, false] {
+            let mut g = Game {
+                signals: 3,
+                ..default()
+            };
+            g.ops.power = true;
+            g.ops.overloaded = true;
+            g.trip.found = 7;
+            g.trip.rescued = rescued;
+            g.travel(false);
+            let arrival = g.pos;
+            assert_eq!(level::zone(arrival), "CAUSEWAY");
+            assert!(arrival.z > level::GATE && g.open() && g.ops.power);
+            assert!(level::fits(arrival, 0.64, g.access()));
+            g.pos = vec3(0., 1.75, 9.);
+            g.boss_hp = 20;
+            g.encounters |= 16;
+            g.retry();
+            assert_eq!(g.pos, arrival);
+            assert!(!g.cleared && g.encounters & 16 == 0);
+            assert_eq!(g.trip.rescued, rescued);
         }
     }
     #[test]

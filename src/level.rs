@@ -10,6 +10,9 @@ pub const NODES: [Vec3; 4] = [
     vec3(0., 1.7, -11.),
 ];
 pub const GATE: f32 = 16.;
+// The Warden wakes at z < 12. Leave a short approach after the gate opens.
+pub const CAUSEWAY: Vec3 = vec3(0., 1.75, 20.);
+pub const POD_CHECKPOINT: Vec3 = vec3(0., 1.75, 8.);
 pub const STEPS: [IVec2; 4] = [IVec2::NEG_Y, IVec2::X, IVec2::Y, IVec2::NEG_X];
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

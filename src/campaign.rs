@@ -87,7 +87,7 @@ pub fn advance(
             sound(&mut c, &a, if west { "whisper.ogg" } else { "growl.ogg" });
         }
     }
-    if g.open() && p.z < 12. && g.encounters & 16 == 0 {
+    if g.open() && !g.cleared && p.z < 12. && g.encounters & 16 == 0 {
         g.encounters |= 16;
         g.boss_hp = combat::WARDEN_HP;
         encounter(

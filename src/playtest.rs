@@ -1,3 +1,4 @@
+pub mod aftermath;
 use super::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use std::collections::HashSet;
@@ -165,6 +166,12 @@ pub fn capture(
         }
         Mode::Won => {
             run.victory += 1;
+            if run.victory == 2 {
+                mouse.press(MouseButton::Left);
+            }
+            if run.victory == 4 {
+                keys.press(KeyCode::Enter);
+            }
             if run.victory == 5 {
                 run.snap(&mut c, "Ending");
             }
@@ -264,7 +271,18 @@ pub fn capture(
             run.journal_step += 1;
             return;
         }
-        Mode::Live => run.reading = 0,
+        Mode::Live => {
+            if g.open()
+                && !g.in_transit()
+                && g.trip.found == 7
+                && !run.seen.contains("ArrivalAtGate")
+            {
+                assert_eq!(g.pos, level::CAUSEWAY);
+                assert!(g.ops.power && !g.cleared);
+                run.snap(&mut c, "ArrivalAtGate");
+            }
+            run.reading = 0;
+        }
         _ => panic!(
             "Unexpected interruption after retry at {:?}, {} HP",
             g.pos, g.hp
@@ -832,6 +850,9 @@ pub fn pack(
         for (e, foe, p) in &enemies {
             if foe.winding_up() {
                 if !last.contains(&e) {
+                    if foe.special() {
+                        eprintln!("Special {:?} at {f}", foe.kind);
+                    }
                     attacks[group] |= 1 << foe.kind as u8;
                     eprintln!("Frame {f} {:?} windup at {:?}", foe.kind, p.translation);
                 }
@@ -850,6 +871,133 @@ pub fn pack(
             35..=49 | 120..=144 => keys.press(KeyCode::KeyD),
             72..=99 | 161..=171 => keys.press(KeyCode::KeyA),
             _ => (),
+        }
+    }
+    let dir = std::env::var("ICE_CAPTURE").unwrap();
+    c.spawn(Screenshot::image(camera.0.clone()))
+        .observe(save_to_disk(format!("{dir}/{f:03}.png")));
+}
+
+// Stage each species alone. Real Pulse hits make the first three change
+// tactics. The Warden starts at the health it has when its shield drops.
+#[allow(clippy::too_many_arguments)]
+pub fn evolve(
+    mut c: Commands,
+    mut ticks: Local<u32>,
+    mut frame: ResMut<DemoFrame>,
+    camera: Res<CameraImage>,
+    mut exit: MessageWriter<AppExit>,
+    mut game: ResMut<Game>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
+    cast: Res<combat::Cast>,
+    mut enemies: Query<(Entity, &mut Enemy, &Transform)>,
+    sparks: Query<Entity, With<Spark>>,
+    mut started: Local<[Option<u32>; 4]>,
+    mut dodged: Local<bool>,
+) {
+    use Kind::*;
+    *ticks += 1;
+    keys.reset_all();
+    mouse.reset_all();
+    let Some(f) = ticks.checked_sub(64) else {
+        return;
+    };
+    frame.0 = f;
+    if f >= 540 {
+        if f == 563 {
+            eprintln!(
+                "Alternate moves started at {started:?}. Jump cleared the Warden wave: {dodged:?}"
+            );
+            assert!(started.iter().all(Option::is_some) && *dodged);
+            exit.write(AppExit::Success);
+        }
+        return;
+    }
+    let (kind, start, player, spawn) = match f {
+        0..120 => (Sentinel, 0, vec3(0., 1.75, 41.), vec3(-1., 1.75, 34.)),
+        120..240 => (Hound, 120, vec3(0., 1.75, 9.), vec3(0., 1.75, 1.)),
+        240..380 => (Oracle, 240, vec3(0., 1.75, 40.), vec3(-1.2, 1.75, 32.)),
+        _ => (Warden, 380, vec3(0., 1.75, 9.), vec3(0., 1.75, 0.)),
+    };
+    let t = f - start;
+    if t == 0 {
+        if f > 0 {
+            assert_eq!(game.hp, 100, "the previous dodge failed before frame {f}");
+            assert_eq!(game.kills, 1, "the previous enemy survived at frame {f}");
+        }
+        for (e, _, _) in &enemies {
+            c.entity(e).despawn();
+        }
+        for e in &sparks {
+            c.entity(e).despawn();
+        }
+        *game = Game {
+            mode: Mode::Live,
+            signals: 7,
+            warned: true,
+            encounters: u8::MAX,
+            pos: player,
+            weapon: if kind == Warden { 2 } else { 0 },
+            ..default()
+        };
+        game.ops.power = true;
+        game.net.active = 3;
+        game.boss_hp = if kind == Warden {
+            combat::WARDEN_HP / 2
+        } else {
+            0
+        };
+        combat::spawn(&mut c, &cast, kind, spawn, 0);
+        face(&mut game, spawn);
+    } else if let Ok((_, mut foe, pose)) = enemies.single_mut() {
+        if t == 1 && kind == Warden {
+            foe.hp = combat::WARDEN_HP / 2;
+        }
+        let slot = &mut started[kind as usize];
+        if foe.special() && foe.winding_up() && slot.is_none() {
+            eprintln!("{kind:?} commits at frame {f} from {:?}", pose.translation);
+            *slot = Some(f);
+        }
+        face(&mut game, pose.translation);
+        if (t == 9 && kind != Warden) || (t == 17 && matches!(kind, Oracle | Sentinel)) {
+            mouse.press(MouseButton::Left);
+        }
+        if let Some(first) = *slot {
+            let age = f - first;
+            match kind {
+                Sentinel if (24..=35).contains(&age) => keys.press(KeyCode::KeyD),
+                Hound if (17..=26).contains(&age) => keys.press(KeyCode::KeyA),
+                Oracle => {
+                    if (8..=42).contains(&age) {
+                        game.pitch -= 0.43 * (std::f32::consts::PI * (age - 8) as f32 / 34.).sin();
+                    }
+                    if (25..=38).contains(&age) {
+                        keys.press(KeyCode::KeyD);
+                    }
+                }
+                Warden => {
+                    if (26..=82).contains(&age) {
+                        game.pitch -= 0.57 * (std::f32::consts::PI * (age - 26) as f32 / 56.).sin();
+                    }
+                    if age == 50 {
+                        keys.press(KeyCode::Space);
+                    }
+                    if age == 75 {
+                        *dodged = game.hp == 100;
+                    }
+                    if (90..=116).contains(&age) {
+                        keys.press(KeyCode::KeyD);
+                    }
+                    if matches!(age, 89 | 119) {
+                        mouse.press(MouseButton::Left);
+                    }
+                }
+                _ => (),
+            }
+            if kind != Warden && age >= 61 {
+                mouse.press(MouseButton::Left);
+            }
         }
     }
     let dir = std::env::var("ICE_CAPTURE").unwrap();

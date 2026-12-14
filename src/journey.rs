@@ -105,7 +105,7 @@ impl Game {
         self.pos = if going {
             self.trip.checkpoint()
         } else {
-            vec3(0., 1.75, 32.)
+            level::CAUSEWAY
         };
         self.yaw = 0.;
         self.pitch = 0.;

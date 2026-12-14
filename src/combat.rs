@@ -44,8 +44,11 @@ impl Enemy {
     pub fn winding_up(&self) -> bool {
         self.brain.phase == hunt::Phase::Windup
     }
-    pub fn slamming(&self) -> bool {
-        self.winding_up() && self.brain.attack == hunt::Attack::Slam
+    pub fn warning(&self, player: Vec3) -> Option<&'static str> {
+        self.brain.warning(player)
+    }
+    pub fn special(&self) -> bool {
+        self.brain.variant
     }
 }
 
@@ -255,6 +258,7 @@ pub fn fight(
     fx: Res<Fx>,
     cam: Single<&Transform, With<Camera3d>>,
     mut enemies: Query<(Entity, &mut Enemy, &mut Transform), Without<Camera3d>>,
+    projectiles: Query<(Entity, &Spark)>,
 ) {
     if !g.running() {
         return;
@@ -310,6 +314,7 @@ pub fn fight(
             if w == 2 {
                 g.arc -= 1;
             }
+            g.noise = Some((g.clock, origin));
             g.kick = [0.42, 1., 0.78][w];
             sound(&mut c, &a, ["shot.ogg", "nova.ogg", "arc.ogg"][w]);
             let start = origin + cam.rotation * vec3(0.17, -0.17, -0.87);
@@ -408,6 +413,7 @@ pub fn fight(
                 }
             }
         }
+        let mut warden_down = false;
         let mut kill = false;
         let mut kill_point = origin;
         let mut hit = false;
@@ -485,8 +491,7 @@ pub fn fight(
                     }
                 }
                 if foe.kind == Warden {
-                    g.cleared = true;
-                    g.notify("MARA    /    I'm in the last pod. Come closer.", 5.);
+                    warden_down = true;
                     sound(&mut c, &a, "gate.ogg");
                     fx.halo(&mut c, impact, Vec3::Y, 4, 30.);
                 }
@@ -495,6 +500,7 @@ pub fn fight(
                     fracture::Falling::new(foe.kind, *t, -normal),
                 ));
             } else {
+                foe.brain.react(-normal, damage, interrupted);
                 foe.stun = if interrupted { 0.27 } else { 0.11 };
                 if foe.kind != Warden && !foe.brain.leaping() {
                     let y = t.translation.y;
@@ -505,6 +511,24 @@ pub fn fight(
                         g.access(),
                     )
                     .with_y(y);
+                }
+            }
+        }
+        if warden_down {
+            // Resolve the victory after all hits, including a simultaneous
+            // lethal blast. Keep the player in place while the guards dissolve.
+            g.secure_core();
+            for (id, guard, pose) in &enemies {
+                if guard.hp > 0 && pose.translation.z < level::GATE {
+                    c.entity(id).remove::<Enemy>().insert((
+                        fracture::Remains,
+                        fracture::Falling::new(guard.kind, *pose, Vec3::ZERO),
+                    ));
+                }
+            }
+            for (id, spark) in &projectiles {
+                if spark.bolt != 0 {
+                    c.entity(id).despawn();
                 }
             }
         }

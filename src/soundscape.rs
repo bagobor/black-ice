@@ -13,6 +13,10 @@ pub fn play(c: &mut Commands, a: &AssetServer, g: &Game, p: Vec3, file: &'static
     let gain = match file {
         "bolt.ogg" => 0.45,
         "claws.ogg" => 0.32,
+        "land.ogg" => 0.42,
+        "rake.ogg" => 0.54,
+        "implode.ogg" => 0.44,
+        "wave.ogg" => 0.71,
         "grate.ogg" | "splash.ogg" | "step.ogg" => 0.27,
         "rupture.ogg" => 0.48,
         "ricochet.ogg" => 0.26,

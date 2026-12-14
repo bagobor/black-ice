@@ -1,5 +1,8 @@
 //! Enemy decisions and attack timing. The same phase drives poses, warnings and damage.
+mod mind;
+mod special;
 use super::*;
+pub use special::{Wave, waves};
 use squad::{Comms, Member};
 use std::f32::consts::PI;
 
@@ -92,7 +95,20 @@ pub(super) struct Brain {
     target: Vec3,
     launch: Vec3,
     travel: Vec3,
-    last_seen: Option<Vec3>,
+    mind: mind::Mind,
+    pub velocity: Vec3,
+    pub impact: Vec3,
+    pub interrupted: f32,
+    pub cancelled: bool,
+    pub landing: f32,
+    pub search: f32,
+    pub evasion: f32,
+    pub variant: bool,
+    bend: Vec3,
+    second: Vec3,
+    cover_side: Option<f32>,
+    last_variant: bool,
+    momentum: Vec3,
     side: f32,
     pub stride: f32,
     pub moving: f32,
@@ -112,7 +128,20 @@ impl Brain {
             target: Vec3::ZERO,
             launch: Vec3::ZERO,
             travel: Vec3::ZERO,
-            last_seen: None,
+            mind: default(),
+            velocity: Vec3::ZERO,
+            impact: Vec3::ZERO,
+            interrupted: 0.,
+            cancelled: false,
+            landing: 0.,
+            search: 0.,
+            evasion: 0.,
+            variant: false,
+            bend: Vec3::ZERO,
+            second: Vec3::ZERO,
+            cover_side: None,
+            last_variant: false,
+            momentum: Vec3::ZERO,
             side: if slot.is_multiple_of(2) { 1. } else { -1. },
             stride: slot as f32,
             moving: 0.,
@@ -122,10 +151,19 @@ impl Brain {
             volley: false,
         }
     }
+    pub(super) fn react(&mut self, dir: Vec3, damage: i32, interrupted: bool) {
+        self.impact = dir * (0.53 + 0.086 * damage as f32).min(1.);
+        if interrupted {
+            self.interrupted = 1.;
+        }
+        // Don't erase a well-timed interrupt or sidestep while airborne.
+        self.mind.reacted = self.phase == Hunt;
+    }
     pub(super) fn interrupt(&mut self) -> bool {
         if self.phase != Windup {
             return false;
         }
+        self.cancelled = true;
         self.enter(Recover);
         self.side = -self.side;
         true
@@ -138,17 +176,46 @@ impl Brain {
         self.elapsed = 0.;
     }
     pub fn progress(&self) -> f32 {
-        let duration = match self.phase {
-            Hunt => return 0.,
-            Windup => self.attack.charge(),
-            Release => self.attack.active(),
-            Recover => self.attack.recovery(),
+        let duration = if self.variant {
+            let (windup, fire, recover) = match self.attack {
+                Pounce => (0.66, 0.50, 0.72),
+                Spit => (0.78, 0.43, 0.49),
+                Fan => (1.32, 0.32, 0.75),
+                Slam => (1.22, 0.36, 0.72),
+                Salvo => unreachable!(),
+            };
+            match self.phase {
+                Hunt => return 0.,
+                Windup => windup,
+                Release => fire,
+                Recover => recover,
+            }
+        } else {
+            match self.phase {
+                Hunt => return 0.,
+                Windup => self.attack.charge(),
+                Release => self.attack.active(),
+                Recover => self.attack.recovery(),
+            }
         };
         (self.elapsed / duration).min(1.)
     }
+    fn tension(&self) -> f32 {
+        match self.phase {
+            Windup => self.progress().powi(2),
+            Release => (1. - self.progress() * 3.).max(0.).powi(2),
+            _ => 0.,
+        }
+    }
     fn begin(&mut self, attack: Attack, aim: Vec3) {
         self.attack = attack;
+        self.cancelled = false;
         self.target = aim;
+        self.second = aim;
+        self.cover_side = None;
+        self.bend = Vec3::ZERO;
+        self.variant = false;
+        self.momentum = Vec3::ZERO;
         self.contact = false;
         self.volley = false;
         self.enter(Windup);
@@ -160,7 +227,11 @@ impl Brain {
         self.enter(Release);
     }
     fn aim(&mut self, p: Vec3, player: Vec3, velocity: Vec3, open: level::Doors) {
-        if self.phase != Windup || self.attack == Slam || self.progress() >= 0.57 {
+        if self.phase != Windup
+            || self.attack == Slam
+            || self.progress() >= self.lock_at()
+            || (self.variant && self.attack == Pounce)
+        {
             return;
         }
         let lead = match self.attack {
@@ -170,12 +241,35 @@ impl Brain {
             Pounce => 0.12,
             Slam => 0.,
         };
-        let guess = player + velocity * lead;
+        let guess = player
+            + velocity
+                * if self.variant && self.attack == Fan {
+                    0.18
+                } else {
+                    lead
+                };
         self.target = if level::visible(p, guess, open) && level::fits(guess, 0.12, open) {
             guess
         } else {
             player
         };
+        if self.attack == Spit && self.variant {
+            let across = (player - p).with_y(0.).normalize_or_zero().cross(Vec3::Y);
+            let delta = (velocity.dot(across) * 0.28).clamp(-2.3, 2.3);
+            let delta = if let Some(cover_side) = self.cover_side {
+                cover_side * 2.1
+            } else if delta.abs() < 0.6 {
+                self.side * 1.35
+            } else {
+                delta
+            };
+            let lane = player + across * delta;
+            self.second = if level::fits(lane, 0.24, open) && level::visible(p, lane, open) {
+                lane
+            } else {
+                player
+            };
+        }
     }
     // A stride follows ground distance. Turning in place must stay silent.
     fn advance_stride(&mut self, displacement: Vec3) -> bool {
@@ -192,6 +286,7 @@ impl Brain {
             _ => 0.51,
         };
         self.side = -self.side;
+        self.last_variant = self.variant;
         self.sequence += 1;
         self.enter(Hunt);
     }
@@ -253,6 +348,10 @@ fn bar(c: &mut Commands, fx: &Fx, p: Vec3, q: Quat, size: Vec3, tint: usize) {
 }
 const SLAM_RADIUS: f32 = 3.35;
 fn warn(c: &mut Commands, fx: &Fx, b: &Brain, pose: &Transform) {
+    if b.variant {
+        special::tell(c, fx, b, pose);
+        return;
+    }
     let u = b.progress();
     let tint = b.attack.tint();
     let forward = pose.rotation * Vec3::Z;
@@ -363,13 +462,21 @@ fn volley(
     let (count, spread, speed, power) = match b.attack {
         Fan => (5, 0.19, 9.5, 10),
         Salvo => (if enraged { 7 } else { 5 }, 0.157, 11.8, 13),
+        Spit if b.variant => (1, 0., 16., 10),
         _ => (1, 0., 13., 12),
     };
     let mut p = t.translation + t.rotation * socket(b.attack);
     if b.attack == Salvo {
         p += t.rotation * Vec3::X * if b.volley { 1.23 } else { -1.23 };
     }
-    let aim = (b.target - p).normalize_or_zero();
+    let mut target = b.target;
+    if b.attack == Spit && b.variant {
+        p = t.translation + t.rotation * special::eye(b.volley);
+        if b.volley {
+            target = b.second;
+        }
+    }
+    let aim = (target - p).normalize_or_zero();
     if aim == Vec3::ZERO {
         return;
     }
@@ -498,9 +605,17 @@ pub fn update(
             id,
             pos: t.translation,
             kind: f.kind,
-            sees: level::visible(t.translation, origin, g.access()),
+            sees: {
+                let d = origin - t.translation;
+                (f.brain.mind.alert()
+                    || d.length() < 7.
+                    || f.brain.elapsed == 0.
+                    || (t.rotation * Vec3::Z).dot(d.normalize_or_zero()) > 0.1)
+                    && level::visible(t.translation, origin, g.access())
+            },
             phase: f.brain.phase,
-            ready: f.brain.phase == Hunt && f.brain.delay <= dt,
+            ready: f.brain.phase == Hunt && f.brain.delay <= dt && !f.brain.mind.shifting,
+            relocating: f.brain.mind.shifting,
         })
         .collect();
     comm.begin(&g, &members, &mut c, &a);
@@ -523,31 +638,56 @@ pub fn update(
         foe.stun = (foe.stun - dt).max(0.);
         let stun = foe.stun;
         let enraged = kind == Warden && foe.hp <= WARDEN_HP / 2;
+        let wounded = foe.hp
+            <= match kind {
+                Hound => 3,
+                Sentinel => 4,
+                Oracle => 6,
+                Warden => WARDEN_HP / 2,
+            };
         let b = &mut foe.brain;
+        b.landing = (b.landing - dt * 4.).max(0.);
+        b.interrupted = (b.interrupted - dt * 3.33).max(0.);
+        b.impact *= (-dt * 8.1).exp();
         if kind == Warden && g.shield {
             b.enter(Hunt);
             b.delay = 0.72;
+            b.sequence = 0;
+            b.last_variant = false;
+            b.variant = false;
+            b.velocity = Vec3::ZERO;
+            b.momentum = Vec3::ZERO;
             t.translation.y = 3.28 + 0.13 * phase.sin();
             continue;
         }
         b.elapsed += dt;
-        if order.contact || (g.kick > 0.2 && dist < 17.) {
-            b.last_seen = Some(origin);
-        }
-        let normal_goal = b.last_seen.unwrap_or(p);
-        let goal = order.approach.unwrap_or(normal_goal);
+        let normal_goal = b.mind.investigate(me, &g, order.contact, order.side, dt);
+        let evasive = b.mind.evasive_goal(me, &members, &g, order.side, dt);
+        let searching = !order.contact && evasive.is_none();
+        b.search += ((if searching { 1. } else { 0. }) - b.search) * (1. - (-dt * 5.).exp());
+        let goal = evasive.or(order.approach).unwrap_or(normal_goal);
         let radius = if kind == Warden { 1.75 } else { 0.88 };
         let clear = level::corridor(p, goal, radius - 0.015, open);
         let forward = (goal - p).with_y(0.).normalize_or_zero();
-        let close = sees && clear && order.approach.is_none();
+        let close = sees && clear && order.approach.is_none() && evasive.is_none();
         let mut direction = Vec3::ZERO;
         if b.phase == Hunt {
             b.delay = (b.delay - dt).max(0.);
-            let attack = Attack::choose(kind, b.sequence, dist);
-            if order.allow && dist < attack.range() && b.delay <= 0. && (kind != Hound || close) {
+            let attack = if kind == Warden && enraged && b.sequence.is_multiple_of(3) {
+                Slam
+            } else {
+                Attack::choose(kind, b.sequence, dist)
+            };
+            if order.allow
+                && evasive.is_none()
+                && dist < attack.range()
+                && b.delay <= 0.
+                && (kind != Hound || close)
+            {
                 b.begin(attack, origin);
+                b.plan_attack(me, &g, &order, wounded);
                 comm.announce(me, &g, &mut c, &a, order.teamed);
-                soundscape::play(&mut c, &a, &g, p, attack.sound());
+                soundscape::play(&mut c, &a, &g, p, b.cue());
             } else if close {
                 direction = steer(kind, dist, forward, order.side, phase);
             } else if clear {
@@ -571,7 +711,7 @@ pub fn update(
             let hold_fire = matches!(b.attack, Spit | Fan)
                 && b.progress() >= 1.
                 && squad::obstructed(me, b.target, &members);
-            if hold_fire || (!sees && b.attack != Slam && b.progress() < 0.57) {
+            if hold_fire || (!sees && b.attack != Slam && b.progress() < b.lock_at()) {
                 b.enter(Hunt);
                 b.delay = 0.3;
             } else {
@@ -580,17 +720,32 @@ pub fn update(
                     b.commit(p);
                     match b.attack {
                         Pounce => soundscape::play(&mut c, &a, &g, p, "pounce.ogg"),
+                        Fan if b.variant => special::implode(&mut c, &fx, &mut g, &a, b.target, p),
+                        Slam if b.variant => special::launch_wave(&mut c, &fx, &g, &a, p, id),
                         Slam => impact(&mut c, &fx, &mut g, &a, b.target),
                         _ => volley(&mut c, &fx, &a, &g, b, &t, enraged),
                     }
                 }
             }
         } else if b.phase == Release {
+            if b.attack == Spit && b.variant && !b.volley && b.progress() >= 0.56 {
+                b.volley = true;
+                if !squad::obstructed(me, b.second, &members) && level::visible(p, b.second, open) {
+                    volley(&mut c, &fx, &a, &g, b, &t, enraged);
+                }
+            }
             if b.attack == Salvo && !b.volley && b.elapsed >= 0.27 {
                 b.volley = true;
                 volley(&mut c, &fx, &a, &g, b, &t, enraged);
             }
             if b.progress() >= 1. {
+                if b.attack == Pounce {
+                    b.landing = 1.;
+                    let foot = p.with_y(ops::stairs(p) + 0.08);
+                    soundscape::play(&mut c, &a, &g, foot, "land.ogg");
+                    fx.halo(&mut c, foot, Vec3::Y, 1, 4.8);
+                    fx.spray(&mut c, foot, 1, 7);
+                }
                 b.enter(Recover);
             }
         } else if b.phase == Recover {
@@ -628,9 +783,28 @@ pub fn update(
             } else {
                 speed
             };
-            let delta = direction.clamp_length_max(1.) * dt * speed;
+            let speed = if b.mind.shifting {
+                8.15
+            } else if searching {
+                speed * 0.62
+            } else {
+                speed
+            };
+            let desired = direction.clamp_length_max(1.) * speed;
+            let response = if b.mind.shifting {
+                23.
+            } else if kind == Hound {
+                16.
+            } else {
+                9.5
+            };
+            b.momentum = b.momentum.lerp(desired, 1. - (-response * dt).exp());
+            let delta = b.momentum * dt;
             t.translation = legal_step(p, delta, radius, open);
-            if delta.length() > 0.01 && p.distance(t.translation) < delta.length() * 0.28 {
+            if desired.length() > 0.5
+                && delta.length() > 0.01
+                && p.distance(t.translation) < delta.length() * 0.28
+            {
                 b.side = -b.side;
                 t.translation = legal_step(
                     p,
@@ -642,12 +816,17 @@ pub fn update(
         }
         if b.leaping() {
             let u = b.progress();
-            let destination = b.launch + b.travel * (u * (2. - u));
+            let v = if b.variant {
+                u * u * (3. - 2. * u)
+            } else {
+                u * (2. - u)
+            };
+            let destination = special::curve(b.launch, b.travel, b.bend, v);
             if !b.contact {
                 t.translation = legal_step(p, (destination - p).with_y(0.), radius, open);
             }
             if !b.contact
-                && origin.y < ops::stairs(t.translation) + 2.75
+                && (origin.y - 1.75 - ops::stairs(t.translation)).abs() < 1.
                 && t.translation.xz().distance(origin.xz()) < 1.49
                 && sees
             {
@@ -657,20 +836,37 @@ pub fn update(
                 t.translation = legal_step(p, separation - p, radius, open);
                 hurt(&mut g, &mut c, &a, 16);
             }
-            if u > 0.88 && u - dt / b.attack.active() <= 0.88 {
-                fx.halo(
-                    &mut c,
-                    t.translation.with_y(ops::stairs(t.translation) + 0.1),
-                    Vec3::Y,
-                    1,
-                    4.8,
-                );
-            }
         }
         if kind == Warden {
             t.translation.z = t.translation.z.min(9.);
         }
         let velocity = (t.translation - p) / dt.max(0.0001);
+        b.velocity = b.velocity.lerp(velocity, 1. - (-dt * 21.).exp());
+        if (b.mind.shifting || b.leaping()) && t.translation.distance_squared(p) > 0.001 {
+            // Two short trails follow the body through a dodge, preserving the silhouette.
+            for sign in [-1., 1.] {
+                let tip = t.rotation * vec3(kind.radius() * sign * 0.68, -0.17, 0.);
+                fx.beam(
+                    &mut c,
+                    p + tip,
+                    t.translation + tip,
+                    if kind == Oracle {
+                        2
+                    } else if kind == Hound {
+                        1
+                    } else {
+                        3
+                    },
+                    0.027,
+                );
+            }
+        }
+        let evade = if b.mind.shifting {
+            (b.momentum.dot(t.rotation * Vec3::X) / 6.).clamp(-1., 1.)
+        } else {
+            0.
+        };
+        b.evasion += (evade - b.evasion) * (1. - (-dt * 12.).exp());
         let footfall = b.advance_stride(t.translation - p);
         if kind == Hound && b.phase == Hunt && dist < 17. && footfall {
             soundscape::play(&mut c, &a, &g, t.translation, "claws.ogg");
@@ -683,7 +879,7 @@ pub fn update(
             (dt * 7.).min(1.),
         );
         let u = b.progress();
-        let charge = if b.phase == Windup { u * u } else { 0. };
+        let charge = b.tension();
         let kick = if b.phase == Release {
             (u * PI).sin()
         } else {
@@ -693,7 +889,10 @@ pub fn update(
         t.translation.y = ops::stairs(t.translation)
             + kind.height()
             + match kind {
-                Hound => -charge * 0.26 + kick * 0.83 + 0.051 * (b.stride * 2.).cos() * b.moving,
+                Hound => {
+                    -charge * 0.26 + kick * 0.83 - b.landing * 0.17
+                        + 0.044 * (b.stride * 2.).cos() * b.moving
+                }
                 Sentinel => phase.sin() * 0.18 + charge * 0.24 - kick * 0.19,
                 Oracle => phase.sin() * 0.34 + charge * 0.39 - kick * 0.15,
                 Warden => {
@@ -706,16 +905,33 @@ pub fn update(
                 }
             };
         let focus = if matches!(b.phase, Windup | Release) {
-            b.target
+            if b.variant && b.attack == Spit && b.volley {
+                b.second
+            } else {
+                b.target
+            }
+        } else if sees {
+            origin
         } else {
-            if sees { origin } else { goal }
+            goal
         };
         let look = if b.leaping() {
-            b.travel
+            let along = u * u * (3. - 2. * u);
+            b.travel + b.bend * 4. * (1. - 2. * along)
         } else if kind == Hound {
             (focus - t.translation).with_y(0.)
         } else {
             focus - t.translation
+        };
+        let look = if b.search > 0.1 && (goal - p).xz().length() < 1.1 && b.phase == Hunt {
+            let heading = if look.xz().length() > 0.15 {
+                look.with_y(0.)
+            } else {
+                Vec3::Z
+            };
+            Quat::from_rotation_y((phase * 1.23).sin() * 1.47 * b.search) * heading
+        } else {
+            look
         };
         if look.length_squared() > 0.001 {
             let mut pose = Transform::default();
@@ -725,8 +941,9 @@ pub fn update(
                 Oracle => 0.,
                 _ => -0.18 * charge + 0.23 * kick,
             };
-            let rotation = pose.rotation * Quat::from_euler(EulerRot::XYZ, lean, 0., b.bank + stun);
-            t.rotation = if b.stride == 0. && b.elapsed <= dt || b.leaping() {
+            let rotation = pose.rotation
+                * Quat::from_euler(EulerRot::XYZ, lean, 0., -b.bank - 0.23 * b.evasion + stun);
+            t.rotation = if b.stride == 0. && b.elapsed <= dt || b.leaping() && !b.variant {
                 rotation
             } else {
                 t.rotation.slerp(rotation, 1. - (-dt * 17.).exp())
@@ -736,7 +953,10 @@ pub fn update(
             warn(&mut c, &fx, b, &t);
         }
         // Pop once on first sight, even for an ambush that began behind a wall.
-        if foe.pop.is_none() && sees && dir.dot(-v.normalize_or_zero()) > 0.48 {
+        if foe.pop.is_none()
+            && dir.dot(-v.normalize_or_zero()) > 0.48
+            && (sees || level::visible(p, origin, open))
+        {
             foe.pop = Some(0.);
             let tint = match kind {
                 Oracle => 2,
@@ -781,6 +1001,17 @@ pub fn update(
 mod tests {
     use super::*;
     #[test]
+    fn a_charge_carries_into_the_first_frame_of_release() {
+        let mut b = Brain::new(0);
+        b.begin(Pounce, Vec3::Z * 6.);
+        b.elapsed = b.attack.charge();
+        let held = b.tension();
+        b.commit(Vec3::ZERO);
+        assert_eq!(held, b.tension());
+        b.elapsed = 0.18;
+        assert_eq!(b.tension(), 0.);
+    }
+    #[test]
     fn running_footfalls_follow_distance_at_any_frame_rate() {
         for fps in [30, 60, 144] {
             let mut b = Brain::new(0);
@@ -792,6 +1023,23 @@ mod tests {
             assert!(!b.advance_stride(Vec3::Y * 2.));
         }
     }
+    #[test]
+    fn both_eyes_commit_to_their_lanes_before_the_player_dodges() {
+        let mut brain = Brain::new(0);
+        brain.begin(Spit, Vec3::Z * 8.);
+        brain.variant = true;
+        brain.cover_side = Some(1.);
+        let from = vec3(0., 1.75, 0.);
+        let player = vec3(0., 1.75, 8.);
+        let open = level::Doors::empty(level::Passage::Open);
+        brain.aim(from, player, Vec3::ZERO, open);
+        let lanes = (brain.target, brain.second);
+        assert!(lanes.0.distance(lanes.1) > 2.);
+        brain.elapsed = 0.7;
+        brain.aim(from, player + Vec3::X * 4., Vec3::X * 6., open);
+        assert_eq!(lanes, (brain.target, brain.second));
+    }
+
     #[test]
     fn aim_leads_during_charge_but_cannot_follow_a_late_dodge() {
         let mut b = Brain::new(0);
@@ -858,6 +1106,7 @@ mod tests {
         let mut brain = Brain::new(0);
         brain.begin(Spit, Vec3::Z);
         assert!(brain.interrupt());
+        assert!(brain.cancelled);
         assert_eq!(brain.phase, Recover);
         assert!(!brain.interrupt());
         brain.begin(Pounce, Vec3::Z);

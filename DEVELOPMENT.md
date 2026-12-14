@@ -29,9 +29,12 @@ The campaign checks pause, jump, dash, death and retry before playing through th
 
 | Capture flag | What to expect |
 |---|---|
+| `ICE_AFTERMATH=1` | Defeat the Warden with 1 HP and a bolt in flight, then check both retry keys, endings and explicit replay. |
+| `ICE_RECOVERY=1` | Run twice in one fresh capture directory to verify F2 recovery and then a separate launch from the test checkpoint. |
 | `ICE_EAST=1` | Alternate campaign route through the eastern rooftop and Choir, the garden memories in reverse order, the cut-feed choice and the overdrive relay. |
 | `ICE_DISTRICTS=1` | A staged check of all 21 jobs, atlas selection, fast travel and both hub returns. The test places the player at objectives. It does not walk every route. |
 | `ICE_DISTRICTS=1 ICE_TOUR=1` | A 1,428-frame camera tour of all 21 districts. The test skips the initial district patrols. |
+| `ICE_EVOLVE=1` | 540 frames showing the four follow-up attacks. Simulated input wounds the first three enemies. The Warden starts at half health. The test checks the three kills, all four alternate windups and the jump over the wave. |
 | `ICE_REEL=1` | 400 frames, one kill for each monster. The test checks that the game counts each kill once and removes its debris. |
 | `ICE_ATTACKS=1` | 458 frames of individual attack timing and movement on the four Blender rigs. |
 | `ICE_CHAPTERS=1` | An 18-second tour of Last Platform, the Glass Garden and the Belfry. |
@@ -42,7 +45,13 @@ Set `ICE_MIX_LOG=1` during capture to log the audio device position in milliseco
 
 The numeric frame sequences use 30 fps. For the squad showcase, redirect stderr to a log file if you want to keep the sound events alongside the PNGs. See [Gameplay review](DESIGN.md) for the combat design history and test limitations.
 
+## Checkpoints
+
+The game stores one checkpoint per user in `~/Library/Application Support/black-ice/checkpoint.txt` on macOS or `$XDG_DATA_HOME/black-ice/checkpoint.txt` on Linux, using `~/.local/share` by default. Scripted captures leave this file alone. The recovery test uses `test-checkpoint.txt` inside its capture directory.
+
 ## Project files
+
+- `src/checkpoint.rs` saves milestones and restores the player at a safe point. `src/playtest/aftermath.rs` exercises the post-boss controls and recovery.
 
 - `src/ops.rs` controls Syl’s equipment, mission gates, key, logs and vertical travel. `src/walkways.rs` builds the stairs, lift and catwalk.
 - `src/objects.rs` defines the breakable objects and resolves chain reactions.
@@ -58,7 +67,8 @@ The numeric frame sequences use 30 fps. For the squad showcase, redirect stderr 
 - `src/ambient.rs` animates maglev trains, inspection drones and ventilation fans.
 - `src/arena.rs` builds the architecture, lights and animated props. Static geometry shares a mesh per material.
 - `src/campaign.rs` triggers encounters and story cues. `src/combat.rs` controls attacks and effects.
-- `src/combat/hunt.rs` drives movement, target selection and attacks. `src/combat/pose.rs` animates the joints.
+- `src/combat/hunt.rs` drives movement and attack timing. `src/combat/hunt/mind.rs` handles perception, searching, dodging and cover. `src/combat/hunt/special.rs` defines the alternate attacks and their warnings.
+- `src/combat/pose.rs` animates the Blender pivots. `src/combat/pose/footing.rs` anchors the Hound’s feet during each step and solves the knee angles on stairs.
 - `src/combat/squad.rs` coordinates sightings, flanks and attack timing. `src/soundscape.rs` positions local sound effects and adjusts their volume behind walls.
 - `src/rewards.rs` handles pickups. `src/relay.rs` draws the boss shield and relay effects.
 - `src/fracture.rs` groups each model’s triangles into fragments, caches the meshes and animates the breakup.
@@ -69,7 +79,7 @@ The game loads the exported GLBs and Ogg files from `assets/`. Edit the models i
 The generator scripts overwrite the matching models or audio. Save any manual edits elsewhere first.
 
 ```sh
-for script in ice caster beasts arsenal relic seraph blossom sound cues attacks echoes machinery containers ops_audio districts neighborhoods pack_audio score
+for script in ice caster beasts arsenal relic seraph blossom sound cues attacks echoes machinery containers ops_audio districts neighborhoods pack_audio nightmare_audio score
 do
     blender --background --factory-startup --python "art/$script.py"
 done

@@ -15,8 +15,8 @@ cat > "$bundle/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>Black Ice</string>
 <key>CFBundleExecutable</key><string>black_ice</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.9.0</string>
-<key>CFBundleVersion</key><string>9</string>
+<key>CFBundleShortVersionString</key><string>0.10.1</string>
+<key>CFBundleVersion</key><string>11</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST

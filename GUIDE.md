@@ -14,7 +14,17 @@ The southern skywalks connect the nave to two rooftop overlooks. Under each orbi
 
 Look for a floating cube inside three rings, approach it and press **Q**. Press Enter to return to play.
 
-Recovering a signal restores your integrity and Arc charges. Press **J** to reread the recordings you found. Use **A/D** or the arrow keys to turn pages. Press **J** again to return to play. Press Enter after death to retry from the latest checkpoint. Checkpoints last until you quit or start over.
+Recovering a signal restores your integrity and Arc charges. Press **J** to reread the recordings you found. Use **A/D** or the arrow keys to turn pages. Press **J** again to return to play. Press **Enter** or **R** after death to retry. Starting with version 0.10.1, the game saves progress on this computer after you restore power. Select **Continue** to resume from a safe checkpoint after quitting. A fresh run replaces that checkpoint when you turn the power on again.
+
+### Recover a Warden victory from an older build
+
+The Warden is the final boss. If an older build sent you back to Intake with the power off, use **F2** on a fresh title screen (**Fn + F2** on some Macs).
+
+1. Press **T** if you found the hidden Cold Storage tape. Check its status on screen.
+2. Select your Belfry decision. **1** means you sent the names and **2** means you cut the feed.
+3. Press **Enter** to continue in the cleared Null Core. Walk straight to the pod beneath the red eclipse and press **Q** for Mara’s final choice.
+
+Versions through 0.10.0 kept progress in memory. Recovery reconstructs a path through two districts per map, with the required machinery online. It cannot restore your exact optional routes, operator logs or kill count. Press **Esc** to leave the recovery screen without picking a checkpoint.
 
 ## Districts and fast travel
 
@@ -67,11 +77,11 @@ Press **Enter** after reading the second wing recording to board the last train.
 - **The Belfry.** Step onto the lift on the west side and press Q. Cross the upper catwalk and hold Q at the energy regulator for 1.7 seconds. Stay in range until it overloads. This powers the bell and grants ten seconds of overdrive. Ride the lift down or drop off the side. If you leave the lift upstairs, call it back with Q from its base.
 - **The broadcast.** Approach the bell and decide whether to send the passenger names. If you ring it, stay inside the gold circle for eight seconds while fighting off the guards. You can step out to dodge. The counter pauses until you step back in. Cutting the feed skips the defense and changes the epilogue.
 
-Read the result and press **Enter** to return to the cathedral.
+Read the result and press **Enter** to arrive on the Causeway facing the open north gate.
 
 ## Null Core
 
-Cross the northern causeway to face the Warden. At half health, follow either glowing cable and step onto one relay. The cyan cross in the west heals you to full. The amber bolt in the east grants ten seconds of overdrive. Both reset your dash and fill Arc. You can choose only one per fight. Look for the last pod beneath the red eclipse. The Belfry decision, the recording in Cold Storage and your answer to Mara lead to six epilogue variants.
+Cross the northern causeway to face the Warden. At half health, follow either glowing cable and step onto one relay. The cyan cross in the west heals you to full. The amber bolt in the east grants ten seconds of overdrive. Both reset your dash and fill Arc. You can choose only one per fight. After the kill, you stay in the arena. Press **Q** at the last pod beneath the red eclipse. If you die or quit before choosing, Continue brings you back with the Warden defeated. The Belfry decision, the recording in Cold Storage and your answer to Mara lead to six epilogue variants.
 
 ## Controls
 
@@ -97,8 +107,10 @@ Cross the northern causeway to face the Warden. At half health, follow either gl
 | F | Toggle fullscreen |
 | Esc | Pause or resume during play |
 | Space, Enter or Esc during a scene | Skip the current scene |
-| Enter | Start, dismiss a recording, retry or replay |
-| R while paused or offline | Restart from Intake |
+| Enter | Start, continue, dismiss a recording or retry |
+| R on the Offline screen | Retry the current checkpoint |
+| R on the pause, saved title or campaign complete screen | Start a new run from Intake |
+| F2 on a fresh title screen | Reconstruct a Warden victory from an earlier build |
 | 1 or 2 at the last prompt | Transmit or erase |
 
 Enemies pop into view with a flash and a ring of light. A killing hit stops the enemy at once. Its body recoils and breaks into glowing pieces. You can move and shoot through the debris.
@@ -117,6 +129,8 @@ Use stereo headphones or speakers to locate nearby threats. Listen for the quick
 
 A monster that spots you can alert nearby allies. An ally can pursue a report but needs its own sightline to start an attack. Hounds split up and take turns leaping. Sentinels and Oracles move sideways when another monster blocks their shot. Break sight around a corner, watch the other approach and use the gap between volleys to move. During the boss fight, keep an eye on the Warden’s escorts as it recovers.
 
+A monster that loses sight of you checks where it saw you last and probes a nearby turn. Stay quiet and out of view for about six seconds to lose the pursuit. Firing nearby gives away the part of the room you’re in. A wounded Sentinel or Oracle can slip behind a corner, wait, then peek out. Watch the opposite side when a teammate starts covering that retreat.
+
 ## Read the attacks
 
 | Enemy | Warning | Response |
@@ -125,5 +139,14 @@ A monster that spots you can alert nearby allies. An ally can pursue a report bu
 | Hound | The legs fold and amber chevrons mark its leap. | Step sideways once the path stops tracking you. Use Nova or E as it lands. |
 | Oracle | The crown spins and the iris narrows. | Break sight early, or move through a gap in the five-bolt fan. |
 | Warden | The wings spread for two offset volleys. Raised fists and a floor ring announce a slam. | Keep moving through the second volley. Leave the ring or jump as the fists drop. |
+
+### Follow-up attacks in 0.10.0
+
+| Tell | Response |
+|---|---|
+| The Sentinel charges both eyes. | The second bolt can cover your exit. Wait for the two red paths to settle, then cross both or reverse your strafe. |
+| The Hound crouches over a curved trail. | Move clear of the entire arc. The outside of the bend leaves room to counter as its claws touch down. In narrow corridors it sticks to a straight leap. |
+| The Oracle draws a violet circle around you. | The mark follows you for the first part of the chant. Step out after it stops, or interrupt the Oracle with Pulse before the field collapses. |
+| The Warden draws several orange rings inward. | After the shield drops, watch for a wave that travels along the floor. Jump as the ring approaches you. A well-timed dash also works. |
 
 Red chevrons near the edges of the screen warn about attacks charging outside your view. The first part of a dash protects you from damage. The Warden resists interrupts.
