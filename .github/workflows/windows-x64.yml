@@ -1,9 +1,19 @@
 name: Windows x64
 on:
   workflow_dispatch:
+    inputs:
+      verify_run:
+        description: "Optional previous Windows x64 run ID to recheck without rebuilding"
+        type: string
+        required: false
+      sha256:
+        description: "Required SHA-256 of the portable ZIP when rechecking"
+        type: string
+        required: false
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -18,6 +28,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build and test on Windows
+        if: inputs.verify_run == ''
         shell: pwsh
         run: |
           rustup default stable
@@ -27,6 +38,7 @@ jobs:
           cargo test --release --locked --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Stage the portable game
+        if: inputs.verify_run == ''
         shell: pwsh
         run: |
           $version = (Get-Content Cargo.toml -Raw | Select-String '(?m)^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
@@ -38,6 +50,7 @@ jobs:
           Compress-Archive -Path $stage.FullName -DestinationPath $zip
           Get-FileHash $zip -Algorithm SHA256
       - name: Store package
+        if: inputs.verify_run == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Black-Ice-Windows-x64
@@ -45,22 +58,27 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
-      - name: Check recovery on the runner's software graphics adapter
-        timeout-minutes: 7
-        continue-on-error: true
+      - name: Retrieve a previously built Windows package
+        if: inputs.verify_run != ''
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_ID: ${{ inputs.verify_run }}
+          EXPECTED_SHA: ${{ inputs.sha256 }}
         run: |
-          $env:WGPU_BACKEND = 'dx12'
-          $env:WGPU_SETTINGS_PRIO = 'webgpu'
-          $env:ICE_RECOVERY = '1'
-          $env:ICE_CAPTURE = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/ice-check").FullName
-          $game = (Resolve-Path 'dist/Black Ice/Black Ice.exe').Path
-          foreach ($phase in 'restore','resume') {
-            $p = Start-Process -FilePath $game -WorkingDirectory $env:RUNNER_TEMP -RedirectStandardError "$phase.log" -PassThru
-            if (!$p.WaitForExit(175000)) { $p.Kill(); throw "Timed out on $phase" }
-            Get-Content "$phase.log" -Tail 25
-            if ($p.ExitCode -ne 0) { throw "Exit $($p.ExitCode) during $phase" }
-            if (!(Test-Path "$env:ICE_CAPTURE/LastPod.png")) { throw "No pod image" }
-            Remove-Item "$env:ICE_CAPTURE/LastPod.png"
+          if ($env:BUILD_ID -notmatch '^[0-9]+$' -or $env:EXPECTED_SHA -notmatch '^[a-fA-F0-9]{64}$') {
+            throw 'Enter a numeric Windows run ID and the SHA-256 printed by its build step.'
           }
-          if (!(Test-Path "$env:ICE_CAPTURE/test-checkpoint.txt")) { throw "Missing checkpoint" }
+          $job = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:BUILD_ID" | ConvertFrom-Json
+          if ($job.path -ne '.github/workflows/windows-x64.yml' -or $job.event -ne 'workflow_dispatch' -or $job.head_branch -ne 'main') {
+            throw 'Expected a manual Windows x64 build from main.'
+          }
+          gh run download $env:BUILD_ID --name Black-Ice-Windows-x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $zip = @(Get-Item Black-Ice-*-Windows-x64.zip)
+          if ($zip.Count -ne 1 -or (Get-FileHash $zip[0].FullName).Hash -ne $env:EXPECTED_SHA) { throw 'Package digest mismatch' }
+          Get-FileHash $zip[0].FullName
+      - name: Check the extracted Windows game and checkpoint recovery
+        timeout-minutes: 12
+        shell: pwsh
+        run: ./packaging/windows/verify.ps1
