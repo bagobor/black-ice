@@ -147,7 +147,16 @@ struct Slot {
 
 fn save_path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let base = if cfg!(target_os = "macos") {
+    let base = if cfg!(target_os = "windows") {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| {
+                std::env::var_os("APPDATA")
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+            })?
+    } else if cfg!(target_os = "macos") {
         home?.join("Library/Application Support")
     } else {
         std::env::var_os("XDG_DATA_HOME")
@@ -246,6 +255,22 @@ pub fn recovery_input(g: &mut Game, keys: &ButtonInput<KeyCode>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn windows_uses_the_player_data_directory() {
+        let appdata = std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("APPDATA"))
+            .unwrap();
+        assert_eq!(
+            save_path(),
+            Some(
+                PathBuf::from(appdata)
+                    .join("black-ice")
+                    .join("checkpoint.txt")
+            )
+        );
+    }
+
     #[test]
     fn recovery_reaches_the_pod_with_both_story_choices() {
         for sent in [true, false] {

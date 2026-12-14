@@ -1,0 +1,66 @@
+name: Windows x64
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 65
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test on Windows
+        shell: pwsh
+        run: |
+          rustup default stable
+          rustc -Vv
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Stage the portable game
+        shell: pwsh
+        run: |
+          $version = (Get-Content Cargo.toml -Raw | Select-String '(?m)^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $stage = New-Item -ItemType Directory -Force -Path "dist/Black Ice"
+          Copy-Item target/x86_64-pc-windows-msvc/release/black_ice.exe "$stage/Black Ice.exe"
+          Copy-Item assets -Destination $stage -Recurse
+          Copy-Item GUIDE.md, packaging/windows/THIRD-PARTY-NOTICES.txt -Destination $stage
+          $zip = "Black-Ice-$version-Windows-x64.zip"
+          Compress-Archive -Path $stage.FullName -DestinationPath $zip
+          Get-FileHash $zip -Algorithm SHA256
+      - name: Store package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Black-Ice-Windows-x64
+          path: Black-Ice-*-Windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Check recovery on the runner's software graphics adapter
+        timeout-minutes: 7
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $env:WGPU_BACKEND = 'dx12'
+          $env:WGPU_SETTINGS_PRIO = 'webgpu'
+          $env:ICE_RECOVERY = '1'
+          $env:ICE_CAPTURE = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/ice-check").FullName
+          $game = (Resolve-Path 'dist/Black Ice/Black Ice.exe').Path
+          foreach ($phase in 'restore','resume') {
+            $p = Start-Process -FilePath $game -WorkingDirectory $env:RUNNER_TEMP -RedirectStandardError "$phase.log" -PassThru
+            if (!$p.WaitForExit(175000)) { $p.Kill(); throw "Timed out on $phase" }
+            Get-Content "$phase.log" -Tail 25
+            if ($p.ExitCode -ne 0) { throw "Exit $($p.ExitCode) during $phase" }
+            if (!(Test-Path "$env:ICE_CAPTURE/LastPod.png")) { throw "No pod image" }
+            Remove-Item "$env:ICE_CAPTURE/LastPod.png"
+          }
+          if (!(Test-Path "$env:ICE_CAPTURE/test-checkpoint.txt")) { throw "Missing checkpoint" }
