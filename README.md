@@ -1,6 +1,6 @@
 # Black Ice / Null Cathedral
 
-[Arch Linux x86_64](#arch-linux-x86_64) · [Download for Apple Silicon](https://github.com/bagobor/black-ice/releases/download/v0.10.1/Black-Ice-0.10.1-macOS-arm64.zip) · [Release notes](https://github.com/bagobor/black-ice/releases/tag/v0.10.1) · [Controls](GUIDE.md#controls) · [Build from source](#build-from-source)
+[Windows x64](https://github.com/bagobor/black-ice/releases/download/v0.10.1/Black-Ice-0.10.1-Windows-x64.zip) · [Arch Linux x86_64](#arch-linux-x86_64) · [Download for Apple Silicon](https://github.com/bagobor/black-ice/releases/download/v0.10.1/Black-Ice-0.10.1-macOS-arm64.zip) · [Release notes](https://github.com/bagobor/black-ice/releases/tag/v0.10.1) · [Controls](GUIDE.md#controls) · [Build from source](#build-from-source)
 
 ![Black Ice title screen with the red-eyed guardian of the Null Cathedral](docs/title.png)
 
@@ -11,6 +11,13 @@ Your twin Mara died nine years ago. Tonight she called from inside the cathedral
 ## Play v0.10.1
 
 The game now saves checkpoints on your computer. After defeating the Warden, walk to the pod under the red eclipse and press **Q**. If you lost that fight’s progress in an older build, press **F2** on a fresh title screen to [restore the victory](GUIDE.md#recover-a-warden-victory-from-an-older-build).
+
+### Windows x64
+
+1. Download [Black-Ice-0.10.1-Windows-x64.zip](https://github.com/bagobor/black-ice/releases/download/v0.10.1/Black-Ice-0.10.1-Windows-x64.zip) and choose **Extract All**.
+2. In the extracted **Black Ice** folder, open **Black Ice.exe** and press **Enter**. Keep the `assets` folder beside the executable.
+
+The portable build is unsigned. The game saves progress to `%LOCALAPPDATA%\black-ice\checkpoint.txt`.
 
 ### Arch Linux x86_64
 
@@ -50,10 +57,12 @@ The game includes bright flashes, sudden sounds, camera shake and a jump scare.
 The repository includes the game assets. You need Blender only to edit or regenerate them. The tested build uses Rust 1.100 and Bevy 0.20.1. To build a pacman package, follow the [Arch instructions](packaging/arch/README.md).
 
 ```sh
-git clone --branch v0.10.1 https://github.com/bagobor/black-ice.git
+git clone https://github.com/bagobor/black-ice.git
 cd black-ice
 cargo run --release --locked
 ```
+
+For the exact release sources, use tag `v0.10.1` on macOS and Arch Linux. The [Windows build](https://github.com/bagobor/black-ice/actions/runs/49359215130) uses [commit `044788f`](https://github.com/bagobor/black-ice/commit/044788f10f83306914a365b359251a520eff0a3a), which adds Windows save support and launches the game without a console window.
 
 Run `cargo test --release --locked` to check the maps, combat, story progression and audio loops.
 
@@ -62,4 +71,4 @@ Run `cargo test --release --locked` to check the maps, combat, story progression
 - [Gameplay review](DESIGN.md) with earlier playtest findings and design decisions
 - [Combined game prompt](PROMPT.md) with a reusable brief and the original 17 requests
 
-Third-party notices for [Apple Silicon](docs/THIRD-PARTY-NOTICES.txt) and [Arch Linux](packaging/arch/THIRD-PARTY-NOTICES.txt)
+Third-party notices for [Windows](packaging/windows/THIRD-PARTY-NOTICES.txt), [Apple Silicon](docs/THIRD-PARTY-NOTICES.txt) and [Arch Linux](packaging/arch/THIRD-PARTY-NOTICES.txt)

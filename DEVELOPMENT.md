@@ -13,6 +13,8 @@ cargo test --release --locked
 cargo clippy --release --all-targets --locked -- -D warnings
 ```
 
+On Windows x64, build with the MSVC Rust toolchain. The [Windows workflow](.github/workflows/windows-x64.yml) contains the release flags, packaging steps and recovery test. It runs on manual dispatch and stores the ZIP as a build artifact. Publishing to Releases is a separate step.
+
 On Arch Linux x86_64, see [the package recipe and checks](packaging/arch/README.md).
 
 On macOS, run `./package-mac.sh` to rebuild the local app beside this folder. Quit the game before replacing it. Apple has not notarized this locally signed build.
@@ -47,7 +49,15 @@ The numeric frame sequences use 30 fps. For the squad showcase, redirect stderr 
 
 ## Checkpoints
 
-The game stores one checkpoint per user in `~/Library/Application Support/black-ice/checkpoint.txt` on macOS or `$XDG_DATA_HOME/black-ice/checkpoint.txt` on Linux, using `~/.local/share` by default. Scripted captures leave this file alone. The recovery test uses `test-checkpoint.txt` inside its capture directory.
+The game stores one checkpoint per user.
+
+| Platform | Checkpoint |
+|---|---|
+| Windows | `%LOCALAPPDATA%\black-ice\checkpoint.txt` with `%APPDATA%` as a fallback |
+| macOS | `~/Library/Application Support/black-ice/checkpoint.txt` |
+| Linux | `$XDG_DATA_HOME/black-ice/checkpoint.txt`, using `~/.local/share` by default |
+
+Scripted captures leave this file alone. The recovery test uses `test-checkpoint.txt` inside its capture directory.
 
 ## Project files
 
